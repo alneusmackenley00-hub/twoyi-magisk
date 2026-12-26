@@ -1,0 +1,84 @@
+name: build-twoyi-magisk
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths-ignore: [ '**.md' ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install 7z
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full
+          7z | head -3
+
+      - name: Show SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/build-tools" | sort -V | tail -3
+
+      - name: Build modded rootfs + APK
+        run: python3 scripts/build_rom.py
+
+      - name: Sign APK
+        run: |
+          set -e
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          echo "using $BT"
+          keytool -genkeypair -keystore twoyi-magisk.jks -alias twoyi \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass twomagisk -keypass twomagisk \
+            -dname "CN=TwoYi Magisk, O=twoyi-magisk, C=FR"
+          "$BT/zipalign" -f -p 4 out/twoyi-unsigned.apk out/twoyi-aligned.apk
+          "$BT/apksigner" sign --ks twoyi-magisk.jks \
+            --ks-pass pass:twomagisk --key-pass pass:twomagisk \
+            --out out/twoyi-magisk.apk out/twoyi-aligned.apk
+          "$BT/apksigner" verify --print-certs out/twoyi-magisk.apk
+          ls -lh out/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: twoyi-magisk-apk
+          path: out/twoyi-magisk.apk
+          compression-level: 0
+          retention-days: 7
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          SIZE=$(stat -c%s out/twoyi-magisk.apk)
+          TAG="magisk-$(date +%Y%m%d-%H%M)"
+          cat > notes.md <<EOF
+          TwoYi with **Magisk** instead of Superuser (built from the official 0.5.4 ROM).
+
+          * Superuser APK + \`su --daemon\` removed
+          * \`/system/xbin/su\` -> Magisk (\`/data/adb/magisk\`)
+          * \`magiskd\` started by init (\`/system/etc/init/init.superuser.rc\`)
+          * Magisk Manager installed as a system app
+
+          APK: ${SIZE} bytes — signed with a fresh key (uninstall any previous TwoYi first).
+          EOF
+          gh release create "$TAG" out/twoyi-magisk.apk \
+            --title "TwoYi + Magisk ($TAG)" --notes-file notes.md
