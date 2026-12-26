@@ -1,0 +1,29 @@
+# Magisk daemon (replaces Superuser su_daemon)
+# started via class core and/or root_access property, like the original su_daemon
+
+service magiskd /data/adb/magisk/magisk --daemon
+    class core
+    user root
+    group root
+
+on boot
+    start magiskd
+
+on post-fs-data
+    exec -- /data/adb/magisk/magisk --post-fs-data
+
+on property:sys.boot_completed=1
+    exec -- /data/adb/magisk/magisk --boot-complete
+
+# keep original root_access semantics (1=apps, 2=adb, 3=both)
+on property:persist.sys.root_access=0
+    stop magiskd
+
+on property:persist.sys.root_access=2
+    stop magiskd
+
+on property:persist.sys.root_access=1
+    start magiskd
+
+on property:persist.sys.root_access=3
+    start magiskd
