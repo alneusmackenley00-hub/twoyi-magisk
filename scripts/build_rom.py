@@ -145,6 +145,32 @@ def apply_overlay():
     log("rom.ini ->", ROM_CODE, ROM_VERSION)
 
 
+def make_readable():
+    """Some ROM files are mode 0000; 7z runs as a normal user and must be able
+    to read them, so grant u+rwX (the guest never needs mode 0 on these)."""
+    root = os.path.join(ROM, "rootfs")
+    fixed = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        for n in dirnames + filenames:
+            p = os.path.join(dirpath, n)
+            if os.path.islink(p):
+                continue
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            need = 0
+            if not st.st_mode & 0o400:
+                need |= 0o400
+            if not st.st_mode & 0o100 and os.path.isdir(p):
+                need |= 0o100
+            if need:
+                os.chmod(p, (st.st_mode & 0o7777) | need)
+                fixed += 1
+                log("  chmod +%o %s" % (need, os.path.relpath(p, root)))
+    log("made %d entries readable" % fixed)
+
+
 def pack_rom():
     if os.path.exists(NEW_ROM7Z):
         os.remove(NEW_ROM7Z)
@@ -189,6 +215,7 @@ def main():
     download()
     unpack_rom()
     apply_overlay()
+    make_readable()
     pack_rom()
     repack_apk()
     log("done")
