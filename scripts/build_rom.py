@@ -19,6 +19,12 @@ ROM = os.path.join(WORK, "rom")            # will contain rom/rootfs/...
 NEW_ROM7Z = os.path.join(WORK, "rootfs.7z")
 UNSIGNED = "out/twoyi-unsigned.apk"
 OVERLAY = "overlay"
+# relative links 7z 26 refuses to create on extraction
+SKIPPED_LINKS = {
+    "sbin/ueventd": "../init",
+    "sbin/watchdogd": "../init",
+    "system/bin/su": "../xbin/su",
+}
 ROM_VERSION = "1.0.0-magisk-20261225"
 ROM_CODE = "20261225000000"
 
@@ -43,9 +49,14 @@ def log(*a):
     print("[build]", *a, flush=True)
 
 
-def run(cmd, cwd=None):
+def run(cmd, cwd=None, ok_rc=(0,)):
     log("$", " ".join(cmd) if isinstance(cmd, list) else cmd)
-    subprocess.run(cmd, cwd=cwd, check=True)
+    r = subprocess.run(cmd, cwd=cwd)
+    if r.returncode not in ok_rc:
+        raise subprocess.CalledProcessError(r.returncode, cmd)
+    if r.returncode != 0:
+        log("  (7z returned %d - tolerated, links recreated below)" % r.returncode)
+    return r.returncode
 
 
 def download():
@@ -67,7 +78,25 @@ def unpack_rom():
         z.extract("assets/rootfs.7z", WORK)
     src = os.path.join(WORK, "assets", "rootfs.7z")
     log("rootfs.7z %.1f MB" % (os.path.getsize(src) / 1e6))
-    run(["7z", "x", "-y", "-o" + ROM, src])
+    # 7z 26 refuses "dangerous" relative links (../init); recreate them below
+    run(["7z", "x", "-y", "-o" + ROM, src], ok_rc=(0, 1, 2))
+
+    root = os.path.join(ROM, "rootfs")
+    for rel, target in SKIPPED_LINKS.items():
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if os.path.islink(p) or os.path.exists(p):
+            os.remove(p)
+        os.symlink(target, p)
+        log("  symlink %s -> %s" % (rel, target))
+
+    n_links = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        for n in list(dirnames) + filenames:
+            if os.path.islink(os.path.join(dirpath, n)):
+                n_links += 1
+    log("symlinks in extracted rom: %d" % n_links)
+    assert n_links >= 320, "too many symlinks missing"
 
 
 def apply_overlay():
@@ -120,8 +149,8 @@ def pack_rom():
     if os.path.exists(NEW_ROM7Z):
         os.remove(NEW_ROM7Z)
     # 7z from inside WORK so entries are "rootfs/..."
-    run(["7z", "a", "-t7z", "-mx=5", "-mmt=on", "-bd", os.path.abspath(NEW_ROM7Z), "rootfs"],
-        cwd=WORK)
+    run(["7z", "a", "-t7z", "-mx=5", "-mmt=on", "-snl", "-bd",
+         os.path.abspath(NEW_ROM7Z), "rootfs"], cwd=WORK)
     log("new rootfs.7z %.1f MB" % (os.path.getsize(NEW_ROM7Z) / 1e6))
 
     # sanity check
