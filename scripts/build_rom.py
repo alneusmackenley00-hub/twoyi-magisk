@@ -150,7 +150,7 @@ def pack_rom():
         os.remove(NEW_ROM7Z)
     # 7z from inside WORK so entries are "rootfs/..."
     run(["7z", "a", "-t7z", "-mx=5", "-mmt=on", "-snl", "-bd",
-         os.path.abspath(NEW_ROM7Z), "rootfs"], cwd=WORK)
+         os.path.abspath(NEW_ROM7Z), "rootfs"], cwd=ROM)
     log("new rootfs.7z %.1f MB" % (os.path.getsize(NEW_ROM7Z) / 1e6))
 
     # sanity check
